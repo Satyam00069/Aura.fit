@@ -3,7 +3,6 @@ import { evaluatePoseConfidence, getLandmarkConfidence } from '@/engine/confiden
 import {
   calculateAngle2D,
   calculateTiltFromVerticalDeg,
-  clamp,
   distance2D,
   midpoint,
   scoreLinear,
@@ -11,9 +10,8 @@ import {
 } from '@/engine/geometry';
 import { RepStateMachine } from '@/engine/repStateMachine';
 import { LandmarkSmoother } from '@/engine/smoothing';
+import { buildComponentScores, computeWeightedTotalScore } from '@/exercises/scoringUtils';
 import type {
-  ComponentScore,
-  ComponentStatus,
   ExerciseAnalyzer,
   MovementAnalysisFrame,
   RepEvaluation,
@@ -26,12 +24,6 @@ interface SquatFrameTelemetry {
   kneeAngleDeg: number;
   torsoLeanDeg: number;
   kneeToAnkleRatio: number | null;
-}
-
-function statusFromScore(score: number): ComponentStatus {
-  if (score >= 82) return 'strong';
-  if (score >= 65) return 'good';
-  return 'needs_work';
 }
 
 export function scoreSquatRep(params: {
@@ -95,8 +87,6 @@ export function scoreSquatRep(params: {
   const excursionScore = scoreLinear(excursion, 78, 35, 30);
   const romScore = Math.round(lockoutScore * 0.45 + excursionScore * 0.55);
 
-  const weightsMap = Object.fromEntries(cfg.weights.map((w) => [w.key, w]));
-
   const rawComponents: Array<{
     key: string;
     score: number;
@@ -145,24 +135,8 @@ export function scoreSquatRep(params: {
     },
   ];
 
-  const componentScores: ComponentScore[] = rawComponents.map((c) => {
-    const weight = weightsMap[c.key]?.weight ?? 0.2;
-    const label = weightsMap[c.key]?.label ?? c.key;
-    const clampedScore = clamp(Math.round(c.score), 0, 100);
-    return {
-      key: c.key,
-      label,
-      score: clampedScore,
-      weight,
-      weightedPoints: Math.round(clampedScore * weight * 10) / 10,
-      status: statusFromScore(clampedScore),
-      explanation: c.explanation,
-    };
-  });
-
-  const totalScore = Math.round(
-    componentScores.reduce((sum, c) => sum + c.score * c.weight, 0)
-  );
+  const componentScores = buildComponentScores(rawComponents, cfg.weights, 0.2);
+  const totalScore = computeWeightedTotalScore(componentScores);
 
   // Determine single clear corrective cue + strengths
   const lowest = componentScores.slice().sort((a, b) => a.score - b.score)[0];
@@ -206,7 +180,7 @@ export function scoreSquatRep(params: {
     setNumber: params.setNumber,
     exerciseId: 'squats',
     isValid: true,
-    formScore: clamp(totalScore, 0, 100),
+    formScore: totalScore,
     componentScores,
     feedback,
     durationMs: Math.round(params.repDurationMs),
@@ -306,21 +280,29 @@ export class SquatAnalyzer implements ExerciseAnalyzer {
     };
   }
 
-  processFrame(frame: PoseFrame, setNumber: number): MovementAnalysisFrame {
-    const confidence = evaluatePoseConfidence(frame.landmarks, [
+  processFrame(
+    frame: PoseFrame,
+    setNumber: number,
+    minConfidenceThreshold?: number
+  ): MovementAnalysisFrame {
+    const confidence = evaluatePoseConfidence(
+      frame.landmarks,
       [
-        LandmarkIndex.LEFT_SHOULDER,
-        LandmarkIndex.LEFT_HIP,
-        LandmarkIndex.LEFT_KNEE,
-        LandmarkIndex.LEFT_ANKLE,
+        [
+          LandmarkIndex.LEFT_SHOULDER,
+          LandmarkIndex.LEFT_HIP,
+          LandmarkIndex.LEFT_KNEE,
+          LandmarkIndex.LEFT_ANKLE,
+        ],
+        [
+          LandmarkIndex.RIGHT_SHOULDER,
+          LandmarkIndex.RIGHT_HIP,
+          LandmarkIndex.RIGHT_KNEE,
+          LandmarkIndex.RIGHT_ANKLE,
+        ],
       ],
-      [
-        LandmarkIndex.RIGHT_SHOULDER,
-        LandmarkIndex.RIGHT_HIP,
-        LandmarkIndex.RIGHT_KNEE,
-        LandmarkIndex.RIGHT_ANKLE,
-      ],
-    ]);
+      minConfidenceThreshold
+    );
 
     if (!confidence.isReliable) {
       return {

@@ -153,7 +153,11 @@ export interface MovementAnalysisFrame {
 
 export interface ExerciseAnalyzer {
   readonly exerciseId: ExerciseId;
-  processFrame(frame: PoseFrame, setNumber: number): MovementAnalysisFrame;
+  processFrame(
+    frame: PoseFrame,
+    setNumber: number,
+    minConfidenceThreshold?: number
+  ): MovementAnalysisFrame;
   reset(): void;
   setPaused(paused: boolean): void;
 }

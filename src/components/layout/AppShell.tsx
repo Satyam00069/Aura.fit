@@ -50,6 +50,12 @@ export function AppShell() {
 
   return (
     <div className="flex min-h-screen bg-bg text-text">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-control focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-bg"
+      >
+        Skip to main content
+      </a>
       {/* Desktop Left Sidebar */}
       <aside
         aria-label="Primary Navigation"
@@ -182,6 +188,8 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => setMobileOpen((o) => !o)}
+            aria-expanded={mobileOpen}
+            aria-controls="mobile-nav"
             aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
             className="rounded-control p-2 text-text hover:bg-surface-elevated"
           >
@@ -191,6 +199,7 @@ export function AppShell() {
 
         {mobileOpen && (
           <nav
+            id="mobile-nav"
             aria-label="Mobile Navigation"
             className="border-b border-border bg-surface p-3 md:hidden space-y-1"
           >
@@ -217,7 +226,7 @@ export function AppShell() {
           </nav>
         )}
 
-        <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
+        <main id="main-content" tabIndex={-1} className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8">
           <div className="mx-auto max-w-[1440px]">
             <Outlet />
           </div>

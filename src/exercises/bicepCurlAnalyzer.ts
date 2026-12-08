@@ -3,7 +3,6 @@ import { evaluatePoseConfidence, getLandmarkConfidence } from '@/engine/confiden
 import {
   calculateAngle2D,
   calculateTiltFromVerticalDeg,
-  clamp,
   distance2D,
   midpoint,
   scoreLinear,
@@ -11,22 +10,15 @@ import {
 } from '@/engine/geometry';
 import { RepStateMachine } from '@/engine/repStateMachine';
 import { LandmarkSmoother } from '@/engine/smoothing';
+import { buildComponentScores, computeWeightedTotalScore } from '@/exercises/scoringUtils';
 import type {
   BicepCurlThresholds,
-  ComponentScore,
-  ComponentStatus,
   ExerciseAnalyzer,
   MovementAnalysisFrame,
   RepEvaluation,
   RepFeedback,
 } from '@/types/exercise';
 import { LandmarkIndex, type PoseFrame, type PoseLandmark } from '@/types/pose';
-
-function statusFromScore(score: number): ComponentStatus {
-  if (score >= 82) return 'strong';
-  if (score >= 65) return 'good';
-  return 'needs_work';
-}
 
 export function scoreBicepCurlRep(params: {
   repNumber: number;
@@ -78,7 +70,6 @@ export function scoreBicepCurlRep(params: {
     1800
   );
 
-  const weightsMap = Object.fromEntries(cfg.weights.map((w) => [w.key, w]));
   const raw = [
     {
       key: 'elbowStability',
@@ -111,24 +102,8 @@ export function scoreBicepCurlRep(params: {
     },
   ];
 
-  const componentScores: ComponentScore[] = raw.map((c) => {
-    const weight = weightsMap[c.key]?.weight ?? 0.25;
-    const label = weightsMap[c.key]?.label ?? c.key;
-    const score = clamp(Math.round(c.score), 0, 100);
-    return {
-      key: c.key,
-      label,
-      score,
-      weight,
-      weightedPoints: Math.round(score * weight * 10) / 10,
-      status: statusFromScore(score),
-      explanation: c.explanation,
-    };
-  });
-
-  const totalScore = Math.round(
-    componentScores.reduce((sum, c) => sum + c.score * c.weight, 0)
-  );
+  const componentScores = buildComponentScores(raw, cfg.weights, 0.25);
+  const totalScore = computeWeightedTotalScore(componentScores);
 
   const lowest = componentScores.slice().sort((a, b) => a.score - b.score)[0];
   let primaryCue = 'Strict, controlled bicep curl — great isolation.';
@@ -156,7 +131,7 @@ export function scoreBicepCurlRep(params: {
     setNumber: params.setNumber,
     exerciseId: 'bicep_curls',
     isValid: true,
-    formScore: clamp(totalScore, 0, 100),
+    formScore: totalScore,
     componentScores,
     feedback,
     durationMs: Math.round(params.repDurationMs),
@@ -264,21 +239,29 @@ export class BicepCurlAnalyzer implements ExerciseAnalyzer {
     };
   }
 
-  processFrame(frame: PoseFrame, setNumber: number): MovementAnalysisFrame {
-    const confidence = evaluatePoseConfidence(frame.landmarks, [
+  processFrame(
+    frame: PoseFrame,
+    setNumber: number,
+    minConfidenceThreshold?: number
+  ): MovementAnalysisFrame {
+    const confidence = evaluatePoseConfidence(
+      frame.landmarks,
       [
-        LandmarkIndex.LEFT_SHOULDER,
-        LandmarkIndex.LEFT_ELBOW,
-        LandmarkIndex.LEFT_WRIST,
-        LandmarkIndex.LEFT_HIP,
+        [
+          LandmarkIndex.LEFT_SHOULDER,
+          LandmarkIndex.LEFT_ELBOW,
+          LandmarkIndex.LEFT_WRIST,
+          LandmarkIndex.LEFT_HIP,
+        ],
+        [
+          LandmarkIndex.RIGHT_SHOULDER,
+          LandmarkIndex.RIGHT_ELBOW,
+          LandmarkIndex.RIGHT_WRIST,
+          LandmarkIndex.RIGHT_HIP,
+        ],
       ],
-      [
-        LandmarkIndex.RIGHT_SHOULDER,
-        LandmarkIndex.RIGHT_ELBOW,
-        LandmarkIndex.RIGHT_WRIST,
-        LandmarkIndex.RIGHT_HIP,
-      ],
-    ]);
+      minConfidenceThreshold
+    );
 
     if (!confidence.isReliable) {
       return {

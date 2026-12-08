@@ -11,24 +11,38 @@ import {
   User,
 } from 'lucide-react';
 import { useAuth } from '@/hooks/useAuth';
-import { useCamera } from '@/hooks/useCamera';
+import { listVideoInputDevices, type CameraDeviceInfo } from '@/hooks/useCamera';
 import { loadPreferences, savePreferences } from '@/lib/preferences';
 import { deleteAllUserWorkoutData } from '@/services/workoutService';
 import type { UserPreferences } from '@/types/workout';
 
+const CM_PER_INCH = 2.54;
+const KG_PER_LB = 0.45359237;
+
+function formatDisplayMeasurement(
+  metricVal: number | null | undefined,
+  unitSystem: 'metric' | 'imperial',
+  kind: 'height' | 'weight'
+): string {
+  if (metricVal == null) return '';
+  if (unitSystem === 'metric') return String(Math.round(metricVal * 10) / 10);
+  const converted = kind === 'height' ? metricVal / CM_PER_INCH : metricVal / KG_PER_LB;
+  return String(Math.round(converted * 10) / 10);
+}
+
 export function SettingsPage() {
   const { user, profile, isSupabaseReady, saveProfile, signOut } = useAuth();
-  const { devices } = useCamera();
   const navigate = useNavigate();
 
-  const [username, setUsername] = useState(profile?.username ?? '');
-  const [heightCm, setHeightCm] = useState<string>(
-    profile?.heightCm != null ? String(profile.heightCm) : ''
-  );
-  const [weightKg, setWeightKg] = useState<string>(
-    profile?.weightKg != null ? String(profile.weightKg) : ''
-  );
   const [prefs, setPrefs] = useState<UserPreferences>(() => loadPreferences());
+  const [devices, setDevices] = useState<CameraDeviceInfo[]>([]);
+  const [username, setUsername] = useState(profile?.username ?? '');
+  const [heightInput, setHeightInput] = useState<string>(() =>
+    formatDisplayMeasurement(profile?.heightCm, prefs.unitSystem, 'height')
+  );
+  const [weightInput, setWeightInput] = useState<string>(() =>
+    formatDisplayMeasurement(profile?.weightKg, prefs.unitSystem, 'weight')
+  );
 
   const [profileMsg, setProfileMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [prefsMsg, setPrefsMsg] = useState<string | null>(null);
@@ -36,33 +50,51 @@ export function SettingsPage() {
   const [savingProfile, setSavingProfile] = useState(false);
 
   useEffect(() => {
+    void listVideoInputDevices().then(setDevices);
+  }, []);
+
+  useEffect(() => {
     if (profile) {
       setUsername(profile.username);
-      setHeightCm(profile.heightCm != null ? String(profile.heightCm) : '');
-      setWeightKg(profile.weightKg != null ? String(profile.weightKg) : '');
+      setHeightInput(formatDisplayMeasurement(profile.heightCm, prefs.unitSystem, 'height'));
+      setWeightInput(formatDisplayMeasurement(profile.weightKg, prefs.unitSystem, 'weight'));
     }
-  }, [profile]);
+  }, [profile, prefs.unitSystem]);
 
   const handleProfileSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileMsg(null);
     setSavingProfile(true);
-    const parsedHeight = heightCm.trim() ? Number(heightCm) : null;
-    const parsedWeight = weightKg.trim() ? Number(weightKg) : null;
+
+    const rawHeight = heightInput.trim() ? Number(heightInput) : null;
+    const rawWeight = weightInput.trim() ? Number(weightInput) : null;
 
     if (
-      (parsedHeight !== null && Number.isNaN(parsedHeight)) ||
-      (parsedWeight !== null && Number.isNaN(parsedWeight))
+      (rawHeight !== null && !Number.isFinite(rawHeight)) ||
+      (rawWeight !== null && !Number.isFinite(rawWeight))
     ) {
       setProfileMsg({ type: 'err', text: 'Height and weight must be valid numbers.' });
       setSavingProfile(false);
       return;
     }
 
+    const canonicalHeightCm =
+      rawHeight === null
+        ? null
+        : prefs.unitSystem === 'imperial'
+          ? Math.round(rawHeight * CM_PER_INCH * 10) / 10
+          : rawHeight;
+    const canonicalWeightKg =
+      rawWeight === null
+        ? null
+        : prefs.unitSystem === 'imperial'
+          ? Math.round(rawWeight * KG_PER_LB * 10) / 10
+          : rawWeight;
+
     const res = await saveProfile({
       username,
-      heightCm: parsedHeight,
-      weightKg: parsedWeight,
+      heightCm: canonicalHeightCm,
+      weightKg: canonicalWeightKg,
     });
     setSavingProfile(false);
 
@@ -100,6 +132,8 @@ export function SettingsPage() {
     navigate('/login');
   };
 
+  const isImperial = prefs.unitSystem === 'imperial';
+
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       <div>
@@ -134,15 +168,15 @@ export function SettingsPage() {
 
           <div>
             <label htmlFor="settings-height" className="block text-xs font-medium text-text mb-1.5">
-              Height (cm)
+              Height ({isImperial ? 'in' : 'cm'})
             </label>
             <input
               id="settings-height"
               type="number"
               step="0.5"
-              value={heightCm}
-              onChange={(e) => setHeightCm(e.target.value)}
-              placeholder="e.g. 176"
+              value={heightInput}
+              onChange={(e) => setHeightInput(e.target.value)}
+              placeholder={isImperial ? 'e.g. 69' : 'e.g. 176'}
               disabled={!user}
               className="aura-input disabled:opacity-60"
             />
@@ -150,15 +184,15 @@ export function SettingsPage() {
 
           <div>
             <label htmlFor="settings-weight" className="block text-xs font-medium text-text mb-1.5">
-              Weight (kg)
+              Weight ({isImperial ? 'lb' : 'kg'})
             </label>
             <input
               id="settings-weight"
               type="number"
               step="0.5"
-              value={weightKg}
-              onChange={(e) => setWeightKg(e.target.value)}
-              placeholder="e.g. 72"
+              value={weightInput}
+              onChange={(e) => setWeightInput(e.target.value)}
+              placeholder={isImperial ? 'e.g. 160' : 'e.g. 72'}
               disabled={!user}
               className="aura-input disabled:opacity-60"
             />
@@ -180,7 +214,7 @@ export function SettingsPage() {
               disabled={!user || savingProfile}
               className="aura-btn-primary"
             >
-              <Save className="h-4 w-4" />
+              <Save className="h-4 w-4" aria-hidden="true" />
               {savingProfile ? 'Saving…' : 'Save Profile'}
             </button>
           </div>
@@ -196,9 +230,9 @@ export function SettingsPage() {
             }`}
           >
             {profileMsg.type === 'ok' ? (
-              <CheckCircle2 className="h-4 w-4" />
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
             ) : (
-              <AlertCircle className="h-4 w-4" />
+              <AlertCircle className="h-4 w-4" aria-hidden="true" />
             )}
             <span>{profileMsg.text}</span>
           </div>
@@ -212,7 +246,11 @@ export function SettingsPage() {
             <Camera className="h-5 w-5 text-primary" aria-hidden="true" />
             <h2 className="text-base font-semibold text-text">Camera & Coaching Preferences</h2>
           </div>
-          {prefsMsg && <span className="text-xs font-medium text-success">{prefsMsg}</span>}
+          {prefsMsg && (
+            <span role="status" className="text-xs font-medium text-success">
+              {prefsMsg}
+            </span>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -256,6 +294,32 @@ export function SettingsPage() {
               ))}
             </select>
           </div>
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between text-xs mb-1.5">
+            <label htmlFor="pref-confidence" className="font-medium text-text">
+              Minimum Pose Confidence Gate
+            </label>
+            <span className="font-semibold text-primary tabular-nums">
+              {Math.round(prefs.minConfidenceThreshold * 100)}%
+            </span>
+          </div>
+          <input
+            id="pref-confidence"
+            type="range"
+            min={0.4}
+            max={0.75}
+            step={0.05}
+            value={prefs.minConfidenceThreshold}
+            onChange={(e) =>
+              handleSavePrefs({ ...prefs, minConfidenceThreshold: Number(e.target.value) })
+            }
+            className="w-full accent-[#B9F34A]"
+          />
+          <p className="mt-1 text-[11px] text-muted">
+            Joint visibility below this threshold pauses rep scoring to prevent noisy detections.
+          </p>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -321,17 +385,21 @@ export function SettingsPage() {
             onClick={handleDeleteWorkoutHistory}
             className="aura-btn-secondary border-error/40 text-error hover:bg-error/10"
           >
-            <Trash2 className="h-4 w-4" />
+            <Trash2 className="h-4 w-4" aria-hidden="true" />
             Delete Workout History
           </button>
         </div>
 
-        {dataMsg && <p className="text-xs font-medium text-primary">{dataMsg}</p>}
+        {dataMsg && (
+          <p role="status" className="text-xs font-medium text-primary">
+            {dataMsg}
+          </p>
+        )}
 
         {user && (
           <div className="flex justify-end border-t border-border pt-4">
             <button type="button" onClick={handleSignOut} className="aura-btn-secondary">
-              <LogOut className="h-4 w-4" />
+              <LogOut className="h-4 w-4" aria-hidden="true" />
               Sign Out
             </button>
           </div>

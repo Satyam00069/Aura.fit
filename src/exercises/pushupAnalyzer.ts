@@ -2,15 +2,13 @@ import { EXERCISES } from '@/config/exercises';
 import { evaluatePoseConfidence, getLandmarkConfidence } from '@/engine/confidence';
 import {
   calculateAngle2D,
-  clamp,
   scoreLinear,
   scoreTargetWindow,
 } from '@/engine/geometry';
 import { RepStateMachine } from '@/engine/repStateMachine';
 import { LandmarkSmoother } from '@/engine/smoothing';
+import { buildComponentScores, computeWeightedTotalScore } from '@/exercises/scoringUtils';
 import type {
-  ComponentScore,
-  ComponentStatus,
   ExerciseAnalyzer,
   MovementAnalysisFrame,
   PushupThresholds,
@@ -18,12 +16,6 @@ import type {
   RepFeedback,
 } from '@/types/exercise';
 import { LandmarkIndex, type PoseFrame, type PoseLandmark } from '@/types/pose';
-
-function statusFromScore(score: number): ComponentStatus {
-  if (score >= 82) return 'strong';
-  if (score >= 65) return 'good';
-  return 'needs_work';
-}
 
 export function scorePushupRep(params: {
   repNumber: number;
@@ -66,7 +58,6 @@ export function scorePushupRep(params: {
     1600
   );
 
-  const weightsMap = Object.fromEntries(cfg.weights.map((w) => [w.key, w]));
   const raw = [
     {
       key: 'bodyAlignment',
@@ -107,24 +98,8 @@ export function scorePushupRep(params: {
     },
   ];
 
-  const componentScores: ComponentScore[] = raw.map((c) => {
-    const weight = weightsMap[c.key]?.weight ?? 0.2;
-    const label = weightsMap[c.key]?.label ?? c.key;
-    const score = clamp(Math.round(c.score), 0, 100);
-    return {
-      key: c.key,
-      label,
-      score,
-      weight,
-      weightedPoints: Math.round(score * weight * 10) / 10,
-      status: statusFromScore(score),
-      explanation: c.explanation,
-    };
-  });
-
-  const totalScore = Math.round(
-    componentScores.reduce((sum, c) => sum + c.score * c.weight, 0)
-  );
+  const componentScores = buildComponentScores(raw, cfg.weights, 0.2);
+  const totalScore = computeWeightedTotalScore(componentScores);
 
   const lowest = componentScores.slice().sort((a, b) => a.score - b.score)[0];
   let primaryCue = 'Clean push-up — strong plank and depth.';
@@ -152,7 +127,7 @@ export function scorePushupRep(params: {
     setNumber: params.setNumber,
     exerciseId: 'pushups',
     isValid: true,
-    formScore: clamp(totalScore, 0, 100),
+    formScore: totalScore,
     componentScores,
     feedback,
     durationMs: Math.round(params.repDurationMs),
@@ -228,23 +203,31 @@ export class PushupAnalyzer implements ExerciseAnalyzer {
     return { elbowAngleDeg, bodySagDeg };
   }
 
-  processFrame(frame: PoseFrame, setNumber: number): MovementAnalysisFrame {
-    const confidence = evaluatePoseConfidence(frame.landmarks, [
+  processFrame(
+    frame: PoseFrame,
+    setNumber: number,
+    minConfidenceThreshold?: number
+  ): MovementAnalysisFrame {
+    const confidence = evaluatePoseConfidence(
+      frame.landmarks,
       [
-        LandmarkIndex.LEFT_SHOULDER,
-        LandmarkIndex.LEFT_ELBOW,
-        LandmarkIndex.LEFT_WRIST,
-        LandmarkIndex.LEFT_HIP,
-        LandmarkIndex.LEFT_ANKLE,
+        [
+          LandmarkIndex.LEFT_SHOULDER,
+          LandmarkIndex.LEFT_ELBOW,
+          LandmarkIndex.LEFT_WRIST,
+          LandmarkIndex.LEFT_HIP,
+          LandmarkIndex.LEFT_ANKLE,
+        ],
+        [
+          LandmarkIndex.RIGHT_SHOULDER,
+          LandmarkIndex.RIGHT_ELBOW,
+          LandmarkIndex.RIGHT_WRIST,
+          LandmarkIndex.RIGHT_HIP,
+          LandmarkIndex.RIGHT_ANKLE,
+        ],
       ],
-      [
-        LandmarkIndex.RIGHT_SHOULDER,
-        LandmarkIndex.RIGHT_ELBOW,
-        LandmarkIndex.RIGHT_WRIST,
-        LandmarkIndex.RIGHT_HIP,
-        LandmarkIndex.RIGHT_ANKLE,
-      ],
-    ]);
+      minConfidenceThreshold
+    );
 
     if (!confidence.isReliable) {
       return {

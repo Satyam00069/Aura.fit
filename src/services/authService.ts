@@ -50,10 +50,14 @@ export async function signUpWithEmail(
     };
   }
 
+  const emailRedirectTo =
+    typeof window !== 'undefined' ? `${window.location.origin}/login` : undefined;
+
   const { data, error } = await supabase.auth.signUp({
     email: parsed.data.email,
     password: parsed.data.password,
     options: {
+      emailRedirectTo,
       data: {
         username: parsed.data.username,
       },

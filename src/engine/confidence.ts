@@ -24,7 +24,7 @@ export function isLandmarkInFrame(lm: PoseLandmark, margin = 0.015): boolean {
 export function evaluatePoseConfidence(
   landmarks: PoseLandmark[],
   requiredGroups: number[][],
-  minConfidence = VISION_CONFIG.defaultLandmarkVisibilityThreshold
+  minConfidence: number = VISION_CONFIG.defaultLandmarkVisibilityThreshold
 ): PoseConfidenceReport {
   if (!landmarks || landmarks.length < 33) {
     return {
@@ -71,7 +71,7 @@ export function evaluatePoseConfidence(
     }
   }
 
-  // Estimate body span height in normalized coordinates to catch too close / too far
+  // Estimate body span (largest of horizontal/vertical axis) to support both standing and horizontal plank poses
   const spanIndices = [
     LandmarkIndex.NOSE,
     LandmarkIndex.LEFT_SHOULDER,
@@ -81,14 +81,16 @@ export function evaluatePoseConfidence(
     LandmarkIndex.LEFT_ANKLE,
     LandmarkIndex.RIGHT_ANKLE,
   ];
-  const visibleY = spanIndices
+  const visibleSpanLandmarks = spanIndices
     .map((i) => landmarks[i])
-    .filter((lm) => lm && getLandmarkConfidence(lm) >= minConfidence * 0.8)
-    .map((lm) => lm.y);
+    .filter((lm) => lm && getLandmarkConfidence(lm) >= minConfidence * 0.8);
 
-  if (visibleY.length >= 3) {
-    const spanY = Math.max(...visibleY) - Math.min(...visibleY);
-    if (spanY < 0.22) {
+  if (visibleSpanLandmarks.length >= 3) {
+    const xs = visibleSpanLandmarks.map((lm) => lm.x);
+    const ys = visibleSpanLandmarks.map((lm) => lm.y);
+    const spanX = Math.max(...xs) - Math.min(...xs);
+    const spanY = Math.max(...ys) - Math.min(...ys);
+    if (Math.max(spanX, spanY) < 0.22) {
       return {
         overallConfidence: bestGroupScore,
         isReliable: false,

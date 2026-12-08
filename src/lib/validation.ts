@@ -24,14 +24,17 @@ export const profileSchema = z.object({
     .string()
     .trim()
     .min(2, 'Display name must be at least 2 characters')
-    .max(40, 'Display name cannot exceed 40 characters'),
+    .max(40, 'Display name cannot exceed 40 characters')
+    .regex(/^[a-zA-Z0-9_.\- ]+$/, 'Use letters, numbers, spaces, dots, underscores, or hyphens'),
   heightCm: z
     .number()
+    .finite('Height must be a valid finite number')
     .min(80, 'Height must be at least 80 cm')
     .max(260, 'Height must be at most 260 cm')
     .nullable(),
   weightKg: z
     .number()
+    .finite('Weight must be a valid finite number')
     .min(25, 'Weight must be at least 25 kg')
     .max(350, 'Weight must be at most 350 kg')
     .nullable(),

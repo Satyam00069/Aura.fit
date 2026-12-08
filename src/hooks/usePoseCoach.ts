@@ -17,11 +17,13 @@ interface UsePoseCoachOptions {
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
   exerciseId: ExerciseId;
   cameraReady: boolean;
+  runInference?: boolean;
   isActive: boolean;
   isPaused: boolean;
   setNumber: number;
   showSkeleton: boolean;
   mirror: boolean;
+  minConfidenceThreshold?: number;
   onRepCompleted: (rep: RepEvaluation) => void;
   onInvalidAttempt: (reason: string) => void;
 }
@@ -129,11 +131,13 @@ export function usePoseCoach({
   canvasRef,
   exerciseId,
   cameraReady,
+  runInference = true,
   isActive,
   isPaused,
   setNumber,
   showSkeleton,
   mirror,
+  minConfidenceThreshold,
   onRepCompleted,
   onInvalidAttempt,
 }: UsePoseCoachOptions): PoseCoachRuntimeState {
@@ -204,7 +208,7 @@ export function usePoseCoach({
   }, []);
 
   useEffect(() => {
-    if (!cameraReady || modelState !== 'ready') {
+    if (!cameraReady || modelState !== 'ready' || !runInference) {
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
@@ -247,7 +251,7 @@ export function usePoseCoach({
       }
 
       if (analyzer) {
-        const frameAnalysis = analyzer.processFrame(poseFrame, setNumber);
+        const frameAnalysis = analyzer.processFrame(poseFrame, setNumber, minConfidenceThreshold);
         setAnalysis(frameAnalysis);
 
         if (isActive && !isPaused) {
@@ -291,8 +295,10 @@ export function usePoseCoach({
     canvasRef,
     isActive,
     isPaused,
+    minConfidenceThreshold,
     mirror,
     modelState,
+    runInference,
     setNumber,
     showSkeleton,
     videoRef,

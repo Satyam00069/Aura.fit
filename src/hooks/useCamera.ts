@@ -27,6 +27,23 @@ export interface UseCameraResult {
   refreshDevices: () => Promise<void>;
 }
 
+export async function listVideoInputDevices(): Promise<CameraDeviceInfo[]> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+    return [];
+  }
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    return all
+      .filter((d) => d.kind === 'videoinput')
+      .map((d, idx) => ({
+        deviceId: d.deviceId,
+        label: d.label || `Camera ${idx + 1}`,
+      }));
+  } catch {
+    return [];
+  }
+}
+
 export function useCamera(initialDeviceId: string | null = null): UseCameraResult {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -50,18 +67,9 @@ export function useCamera(initialDeviceId: string | null = null): UseCameraResul
   }, []);
 
   const refreshDevices = useCallback(async () => {
-    if (!navigator.mediaDevices?.enumerateDevices) return;
-    try {
-      const all = await navigator.mediaDevices.enumerateDevices();
-      const videoInputs = all
-        .filter((d) => d.kind === 'videoinput')
-        .map((d, idx) => ({
-          deviceId: d.deviceId,
-          label: d.label || `Camera ${idx + 1}`,
-        }));
+    const videoInputs = await listVideoInputDevices();
+    if (videoInputs.length > 0) {
       setDevices(videoInputs);
-    } catch {
-      // Ignore device enumeration errors prior to permission
     }
   }, []);
 

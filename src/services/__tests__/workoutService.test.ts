@@ -1,10 +1,76 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clearLocalCachedSessions,
   fetchUserWorkoutSessions,
   saveWorkoutSession,
 } from '@/services/workoutService';
 import type { ActiveWorkoutSummary } from '@/types/workout';
+
+const mockState = vi.hoisted(() => ({
+  configured: false,
+  existingSessionId: null as string | null,
+  insertSessionFail: false,
+  insertedSessions: [] as unknown[],
+  insertedSets: [] as unknown[],
+  insertedReps: [] as unknown[],
+}));
+
+vi.mock('@/lib/supabase', () => ({
+  isSupabaseConfigured: () => mockState.configured,
+  getSupabaseClient: () =>
+    mockState.configured
+      ? {
+          from: (table: string) => {
+            if (table === 'workout_sessions') {
+              return {
+                select: () => ({
+                  eq: () => ({
+                    maybeSingle: async () => ({
+                      data: mockState.existingSessionId
+                        ? { id: mockState.existingSessionId }
+                        : null,
+                      error: null,
+                    }),
+                  }),
+                }),
+                insert: (payload: unknown) => {
+                  mockState.insertedSessions.push(payload);
+                  return {
+                    select: () => ({
+                      single: async () =>
+                        mockState.insertSessionFail
+                          ? { data: null, error: { message: 'DB permission error' } }
+                          : { data: { id: 'cloud-session-1' }, error: null },
+                    }),
+                  };
+                },
+              };
+            }
+            if (table === 'exercise_sets') {
+              return {
+                insert: (payload: unknown) => {
+                  mockState.insertedSets.push(payload);
+                  return {
+                    select: () => ({
+                      single: async () => ({ data: { id: 'cloud-set-1' }, error: null }),
+                    }),
+                  };
+                },
+              };
+            }
+            if (table === 'rep_scores') {
+              return {
+                insert: async (payload: unknown) => {
+                  mockState.insertedReps.push(payload);
+                  return { error: null };
+                },
+              };
+            }
+            return {};
+          },
+        }
+      : null,
+}));
 
 function makeSummary(submissionId: string): ActiveWorkoutSummary {
   return {
@@ -49,21 +115,27 @@ function makeSummary(submissionId: string): ActiveWorkoutSummary {
   };
 }
 
-describe('workoutService local persistence & validation', () => {
+describe('workoutService persistence, validation, and cloud integration', () => {
   const userId = 'test-user-123';
 
   beforeEach(() => {
     clearLocalCachedSessions(userId);
+    mockState.configured = false;
+    mockState.existingSessionId = null;
+    mockState.insertSessionFail = false;
+    mockState.insertedSessions = [];
+    mockState.insertedSets = [];
+    mockState.insertedReps = [];
   });
 
-  it('saves and retrieves a valid workout session and prevents duplicate submissions', async () => {
+  it('saves and retrieves a valid workout session locally and prevents duplicate submissions', async () => {
     const summary = makeSummary('submission-uuid-0001');
     const res1 = await saveWorkoutSession(userId, summary);
     expect(res1.error).toBeNull();
+    expect(res1.savedToCloud).toBe(false);
     expect(res1.session?.validReps).toBe(1);
     expect(res1.session?.averageScore).toBe(88);
 
-    // Second save with identical clientSubmissionId should not duplicate
     await saveWorkoutSession(userId, summary);
     const history = await fetchUserWorkoutSessions(userId);
     expect(history.sessions).toHaveLength(1);
@@ -75,5 +147,39 @@ describe('workoutService local persistence & validation', () => {
     const res = await saveWorkoutSession(userId, bad);
     expect(res.session).toBeNull();
     expect(res.error).toBeTruthy();
+  });
+
+  it('persists session, sets, and rep_scores to Supabase when configured', async () => {
+    mockState.configured = true;
+    const summary = makeSummary('cloud-sub-0001');
+    const res = await saveWorkoutSession(userId, summary);
+
+    expect(res.error).toBeNull();
+    expect(res.savedToCloud).toBe(true);
+    expect(res.duplicatePrevented).toBe(false);
+    expect(res.session?.id).toBe('cloud-session-1');
+    expect(mockState.insertedSessions).toHaveLength(1);
+    expect(mockState.insertedSets).toHaveLength(1);
+    expect(mockState.insertedReps).toHaveLength(1);
+  });
+
+  it('detects duplicate client_submission_id in Supabase and skips re-inserting', async () => {
+    mockState.configured = true;
+    mockState.existingSessionId = 'existing-cloud-99';
+
+    const res = await saveWorkoutSession(userId, makeSummary('cloud-dup-0001'));
+    expect(res.savedToCloud).toBe(true);
+    expect(res.duplicatePrevented).toBe(true);
+    expect(mockState.insertedSessions).toHaveLength(0);
+  });
+
+  it('returns session draft and error cleanly when Supabase insert fails', async () => {
+    mockState.configured = true;
+    mockState.insertSessionFail = true;
+
+    const res = await saveWorkoutSession(userId, makeSummary('cloud-fail-0001'));
+    expect(res.savedToCloud).toBe(false);
+    expect(res.error).toContain('DB permission error');
+    expect(res.session).not.toBeNull();
   });
 });
